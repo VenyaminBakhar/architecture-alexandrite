@@ -1,0 +1,64 @@
+@startuml
+'https://plantuml.com/sequence-diagram
+
+autonumber
+
+actor Operator as operator
+participant MES as mes
+participant MES_API as mes_api
+database Redis as cache
+database MES_DB as mes_db
+participant Cache_Refresher as refresher
+
+== Фоновое обновление кеша Refresh-Ahead ==
+
+loop Каждые N секунд
+    refresher -> mes_db: Загрузка заказов со статусом MANUFACTURING_APPROVED
+    mes_db -->> refresher: Список заказов
+
+    refresher -> cache: Обновить кеш списка заказов
+    cache -->> refresher: Кеш обновлен
+end
+
+== Чтение списка заказов оператором ==
+
+operator -> mes: Запросить список новых заказов
+mes -> mes_api: Запрос списка новых заказов
+
+mes_api -> cache: Получить список новых заказов
+cache -->> mes_api: Список заказов
+
+mes_api -->> mes: Список заказов
+mes -->> operator: Список заказов
+
+== Fallback при недоступности или пустом кеше ==
+
+operator -> mes: Запросить список новых заказов
+mes -> mes_api: Запрос списка новых заказов
+
+mes_api -> cache: Получить список новых заказов
+cache -->> mes_api: Данные отсутствуют / кеш недоступен
+
+mes_api -> mes_db: Загрузка заказов со статусом MANUFACTURING_APPROVED
+mes_db -->> mes_api: Список заказов
+
+mes_api -->> mes: Список заказов
+mes -->> operator: Список заказов
+
+== Изменение статуса заказа ==
+
+group Изменение статуса и обновление кеша
+    operator -> mes: Изменить статус заказа
+    mes -> mes_api: Передать изменение статуса заказа
+
+    mes_api -> mes_db: Обновить статус заказа
+    mes_db -->> mes_api: Статус заказа обновлен
+
+    mes_api -> cache: Инвалидировать/обновить кеш списка заказов
+    cache -->> mes_api: Кеш обновлен
+
+    mes_api -->> mes: Статус успешно обновлен
+    mes -->> operator: Статус успешно обновлен
+end
+
+@enduml
